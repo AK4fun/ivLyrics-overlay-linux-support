@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 mod fullscreen;
 #[cfg(target_os = "linux")]
 mod linux_overlay;
+mod liquid_glass;
 mod polling;
 mod server;
 mod sources;
@@ -1427,7 +1428,9 @@ pub fn run() {
             get_start_minimized,
             set_start_minimized,
             set_overlay_hidden,
-            get_fullscreen_app_active
+            get_fullscreen_app_active,
+            liquid_glass::liquid_glass_texture,
+            liquid_glass::liquid_glass_backdrop
         ])
 
         .run(tauri::generate_context!())

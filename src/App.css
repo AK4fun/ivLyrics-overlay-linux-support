@@ -1181,6 +1181,258 @@ body {
   color: var(--text-secondary);
 }
 
+
+/* ============================================
+   Liquid Glass - opt-in lyric surface
+   Normal mode refracts the real window behind the overlay; album art is
+   only the fallback. The Rust-generated caustic sheet supplies moving
+   highlights. Both live on the compositor, so the karaoke clock never pays
+   for image processing per frame.
+   ============================================ */
+.overlay-container.liquid-glass .lyrics-box {
+  perspective: 900px;
+}
+
+.overlay-container.liquid-glass .lyric-line {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    linear-gradient(132deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.035) 29%,
+      rgba(6, 18, 34, 0.12) 56%,
+      rgba(255, 255, 255, 0.09) 100%),
+    rgba(7, 19, 31, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.30);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.70),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 0 24px rgba(255, 255, 255, 0.07),
+    0 18px 34px -14px rgba(0, 6, 16, 0.72),
+    0 4px 10px rgba(0, 4, 12, 0.22);
+  translate: 0 0;
+  scale: 1;
+  transform-origin: 50% 58%;
+  animation: liquid-glass-sway 11s ease-in-out infinite;
+  transition: translate 0.35s ease, scale 0.35s ease, box-shadow 0.35s ease, opacity 0.35s ease;
+}
+
+/* Normal mode samples the real window behind the overlay. The capture is
+   already downscaled by Rust; CSS only stretches and softens it inside the
+   pane. When X11 capture is unavailable the album-art fallback is used. */
+.overlay-container.liquid-glass-normal .lyric-line::before {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(ellipse at 28% 18%, rgba(255, 255, 255, 0.18), transparent 38%),
+    var(--liquid-bg, none);
+  background-size: 100% 100%, cover;
+  background-position: center, 50% 46%;
+  filter: blur(10px) saturate(150%) brightness(0.86);
+  opacity: 0.58;
+  transform: scale(1.06);
+  transition: transform 0.5s ease, filter 0.5s ease, opacity 0.5s ease;
+}
+
+.overlay-container.liquid-glass-normal:not(.liquid-glass-has-backdrop) .lyric-line::before {
+  background-image:
+    radial-gradient(ellipse at 28% 18%, rgba(255, 255, 255, 0.18), transparent 38%),
+    var(--liquid-art, none);
+  filter: blur(18px) saturate(160%) brightness(0.94);
+  opacity: 0.55;
+}
+
+/* Caustics sit on the glass surface beneath the glyphs, like light bent
+   through its top edge, so the text stays crisp. A Rust-generated tile is
+   used when available; the gradient is the web-preview fallback. */
+.overlay-container.liquid-glass .lyric-line::after {
+  content: "";
+  position: absolute;
+  inset: -44%;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    var(--liquid-caustics, radial-gradient(ellipse at 34% 24%, rgba(255, 255, 255, 0.55), transparent 38%)),
+    linear-gradient(112deg,
+      transparent 14%,
+      rgba(255, 255, 255, 0.50) 34%,
+      transparent 49%,
+      rgba(176, 231, 255, 0.32) 76%,
+      transparent 92%);
+  background-size: 170% 170%, 230% 100%;
+  background-position: 42% 42%, 50% 50%;
+  background-repeat: repeat, no-repeat;
+  mix-blend-mode: screen;
+  opacity: 0.58;
+  transform: translate3d(-8%, -3%, 0) rotate(-4deg) scale(1.16);
+  animation: liquid-glass-caustics 15s ease-in-out infinite alternate;
+  transition: opacity 0.3s ease;
+}
+
+.overlay-container.liquid-glass .lyric-line > * {
+  position: relative;
+  z-index: 1;
+}
+
+.overlay-container.liquid-glass .lyric-line.original {
+  color: var(--text-color, #f4fbff);
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.55),
+    0 -1px 1px rgba(0, 8, 18, 0.55),
+    0 10px 24px rgba(0, 6, 16, 0.42);
+  -webkit-text-stroke: 0.35px rgba(255, 255, 255, 0.30);
+}
+
+.overlay-container.liquid-glass .lyric-line.phonetic,
+.overlay-container.liquid-glass .lyric-line.translation {
+  color: var(--translation-color, #c6dbea);
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.38),
+    0 6px 16px rgba(0, 6, 16, 0.38);
+}
+
+.overlay-container.liquid-glass .karaoke-line,
+.overlay-container.liquid-glass .karaoke-char,
+.overlay-container.liquid-glass .karaoke-text-run-segment {
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.50),
+    0 7px 18px rgba(0, 8, 20, 0.45);
+}
+
+.overlay-container.liquid-glass .karaoke-char--done,
+.overlay-container.liquid-glass .karaoke-text-run-segment--done,
+.overlay-container.liquid-glass .karaoke-line.is-complete .karaoke-char,
+.overlay-container.liquid-glass .karaoke-line.is-complete .karaoke-text-run-segment {
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.55),
+    0 0 9px rgba(158, 231, 255, 0.30),
+    0 7px 18px rgba(0, 8, 20, 0.42);
+}
+
+/* A restrained jelly-like wobble, kept on transform so the webview can hand
+   it to the compositor instead of repainting glyphs. */
+.overlay-container.liquid-glass .karaoke-single,
+.overlay-container.liquid-glass .karaoke-stack {
+  transform-origin: 50% 62%;
+  animation: liquid-glass-text-sway 9s ease-in-out infinite;
+}
+
+/* The active row is physically closer to the viewer; inactive rows sit back. */
+.overlay-container.liquid-glass .lyric-line.active {
+  translate: 0 -1px;
+  scale: 1.006;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.20),
+    inset 0 0 26px rgba(255, 255, 255, 0.09),
+    0 22px 38px -14px rgba(0, 6, 16, 0.78),
+    0 5px 12px rgba(0, 4, 12, 0.24);
+}
+
+/* Clear mode is the same silhouette without the blurred fill: a clean pane
+   with bright specular outlines, letting the desktop show through unchanged. */
+.overlay-container.liquid-glass-clear .lyric-line {
+  background:
+    linear-gradient(132deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.025) 30%,
+      transparent 56%,
+      rgba(255, 255, 255, 0.10) 100%),
+    rgba(6, 18, 34, 0.025);
+  border: 1.5px solid rgba(255, 255, 255, 0.66);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 0 0 1px rgba(164, 230, 255, 0.20),
+    inset 0 0 30px rgba(255, 255, 255, 0.05),
+    0 14px 30px -14px rgba(0, 6, 16, 0.55);
+}
+
+.overlay-container.liquid-glass-clear .lyric-line::before {
+  display: none;
+}
+
+.overlay-container.liquid-glass-clear .lyric-line::after {
+  opacity: 0.32;
+}
+
+.overlay-container.liquid-glass-clear .lyric-line.active {
+  border-color: rgba(255, 255, 255, 0.86);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 0 0 1px rgba(184, 240, 255, 0.30),
+    inset 0 0 34px rgba(255, 255, 255, 0.07),
+    0 20px 36px -14px rgba(0, 6, 16, 0.68);
+}
+
+.overlay-container.liquid-glass .lyric-line.inactive {
+  translate: 0 2px;
+  scale: 0.985;
+  opacity: calc(var(--inactive-opacity, 0.5) * 0.92);
+  /* Context rows keep the static captured pane but skip any live filter
+     and animation; only the row in focus needs the moving highlights. */
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+    0 10px 22px -14px rgba(0, 6, 16, 0.55);
+}
+
+/* Only the row in focus pays for continuous caustic and jelly animation.
+   Context rows keep the same static glass, so a three-row overlay costs
+   barely more than a single-row one. */
+.overlay-container.liquid-glass .lyric-line.inactive,
+.overlay-container.liquid-glass .lyric-line.inactive::after,
+.overlay-container.liquid-glass .lyric-line.inactive .karaoke-single,
+.overlay-container.liquid-glass .lyric-line.inactive .karaoke-stack {
+  animation-play-state: paused;
+}
+
+.overlay-container.liquid-glass .lyric-line:hover::before {
+  transform: scale(1.16);
+  filter: blur(18px) saturate(185%) brightness(1.14);
+  opacity: 0.64;
+}
+
+.overlay-container.liquid-glass .lyric-line:hover::after {
+  opacity: 0.72;
+}
+
+/* A short press makes the pane dip and its refracted image expand: the
+   closest cheap analogue of a fingertip ripple on the glass surface. */
+.overlay-container.liquid-glass .lyric-line:active {
+  scale: 0.978;
+  transition-duration: 0.10s;
+}
+
+.overlay-container.liquid-glass .lyric-line:active::before {
+  transform: scale(1.22);
+  opacity: 0.70;
+  transition-duration: 0.10s;
+}
+
+@keyframes liquid-glass-sway {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  31% { transform: translate3d(0.30px, -0.18px, 0) rotate(0.03deg) scale(1.0018); }
+  67% { transform: translate3d(-0.24px, 0.14px, 0) rotate(-0.03deg) scale(0.9992); }
+}
+
+@keyframes liquid-glass-text-sway {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  36% { transform: translate3d(0.35px, -0.20px, 0) scale(1.002); }
+  72% { transform: translate3d(-0.25px, 0.15px, 0) scale(0.9992); }
+}
+
+@keyframes liquid-glass-caustics {
+  from { transform: translate3d(-8%, -3%, 0) rotate(-4deg) scale(1.16); }
+  to { transform: translate3d(8%, 3%, 0) rotate(4deg) scale(1.30); }
+}
 /* ============================================
    Reduced Motion Support
    ============================================ */

@@ -35,6 +35,17 @@ import SetupWizard from "./SetupWizard";
 import KaraokeLyrics, { hasKaraokeVocalRows } from "./KaraokeLyrics";
 import { PlaybackClock, createLineLookup, createNextLineStart, useActiveLineIndex } from "./playbackClock";
 
+// Album art may be an https URL or a data URL. Quote it for CSS so commas and
+// parentheses in data URLs cannot break the custom property.
+const cssImageUrl = (value?: string | null) => value
+  ? `url("${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]/g, "")}")`
+  : "none";
+
+// Ambient colour for the glass when a track has no album art. It is only
+// visible through the lyric panes, never as a full-window background.
+const LIQUID_GLASS_FALLBACK_ART =
+  "conic-gradient(from 210deg at 30% 25%, #6fd4ff, #6978ff, #d58cff, #ffd27a, #6fd4ff)";
+
 // Default settings
 const defaultSettings = {
   showOriginal: true,
@@ -60,6 +71,11 @@ const defaultSettings = {
   // Animation
   animationType: "slide" as "fade" | "slide" | "scale" | "none",
   animationDuration: 300, // ms
+
+  // Lyrics surface treatment. Both liquid-glass variants are opt-in presets;
+  // "liquid-glass" samples the window behind the overlay, while
+  // "liquid-glass-clear" is the transparent outline-only treatment.
+  lyricsEffect: "none" as "none" | "liquid-glass" | "liquid-glass-clear",
 
   // Lyrics Styling
   lineBackgroundOpacity: 60,
@@ -479,6 +495,8 @@ function App() {
     const detectedLang = systemLang.startsWith("ko") ? "ko" : "en";
     return { ...defaultSettings, language: detectedLang as "ko" | "en" };
   });
+  const [liquidCaustics, setLiquidCaustics] = useState<string>("none");
+  const [liquidBackdrop, setLiquidBackdrop] = useState<string>("none");
 
   // Setup wizard state - check if setup has been completed
   const [isSetupComplete, setIsSetupComplete] = useState<boolean>(() => {
@@ -521,6 +539,26 @@ function App() {
   useEffect(() => {
     localStorage.setItem("overlay-settings-v3", JSON.stringify(settings));
   }, [settings]);
+
+  // The caustic sheet is procedural, generated once in Rust and reused as a
+  // CSS background. That keeps per-frame work on the compositor instead of
+  // running a noise shader in JavaScript for every lyric frame.
+  useEffect(() => {
+    if (isSettingsWindow || settings.lyricsEffect === "none") return;
+    let active = true;
+    invoke<string>("liquid_glass_texture", { width: 512, height: 512, seed: 29 })
+      .then((texture) => {
+        if (active && typeof texture === "string") {
+          setLiquidCaustics(cssImageUrl(texture));
+        }
+      })
+      .catch(() => {
+        // CSS carries a gradient-only fallback for web previews and older builds.
+      });
+    return () => {
+      active = false;
+    };
+  }, [isSettingsWindow, settings.lyricsEffect]);
 
   // Listen for settings changes from other windows
   useEffect(() => {
@@ -600,6 +638,34 @@ function App() {
   // OR a full-screen app is in front (if setting enabled)
   const shouldHide = (settings.hideWhenPaused && !isPlaying && track !== null) || isDataTimedOut
     || (settings.hideInFullscreen && isFullscreenAppActive);
+
+  // Normal liquid glass uses a real capture of the window directly below the
+  // overlay. Refresh it slowly: the backdrop is blurred, so it does not need
+  // per-frame updates, and the capture stays off the compositor hot path.
+  useEffect(() => {
+    if (isSettingsWindow || shouldHide || settings.lyricsEffect !== "liquid-glass") {
+      setLiquidBackdrop("none");
+      return;
+    }
+    let active = true;
+    let timer: number | undefined;
+    const capture = () => {
+      invoke<string>("liquid_glass_backdrop")
+        .then((image) => {
+          if (active && typeof image === "string" && image.startsWith("data:image/")) {
+            setLiquidBackdrop(image);
+          }
+        })
+        .catch(() => undefined);
+    };
+    capture();
+    timer = window.setInterval(capture, 2000);
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [isSettingsWindow, shouldHide, settings.lyricsEffect]);
+
   const hoverOpacity = settings.hoverAppearance === "transparent"
     ? 0
     : settings.hoverAppearance === "unchanged"
@@ -1227,6 +1293,13 @@ function App() {
         ? "align-right"
         : "align-center";
 
+  const isLiquidGlass = settings.lyricsEffect !== "none";
+  const isClearGlass = settings.lyricsEffect === "liquid-glass-clear";
+  const hasGlassBackdrop = !isClearGlass && liquidBackdrop !== "none";
+  const glassClasses = isLiquidGlass
+    ? ` liquid-glass ${isClearGlass ? "liquid-glass-clear" : "liquid-glass-normal"}${hasGlassBackdrop ? " liquid-glass-has-backdrop" : ""}`
+    : "";
+
   // Determine if we should show next track info instead of current track
   const showNextTrackInfo =
     settings.showNextTrack &&
@@ -1238,7 +1311,7 @@ function App() {
     <div
       ref={containerRef}
       className={`overlay-container ${!isPlaying ? "paused" : ""
-        } ${alignClass} ${settings.isLocked ? "locked" : "unlocked"}`}
+        } ${alignClass} ${settings.isLocked ? "locked" : "unlocked"}${glassClasses}`}
       onMouseDown={handleMouseDown}
       style={
         {
@@ -1320,6 +1393,15 @@ function App() {
           // Layout
           "--section-gap": `${settings.sectionGap}px`,
           "--inactive-opacity": settings.inactiveLyricsOpacity / 100,
+          // Liquid-glass refraction layers. Normal mode prefers the captured
+          // window behind the overlay; album art is only the fallback.
+          "--liquid-bg": hasGlassBackdrop ? cssImageUrl(liquidBackdrop) : "none",
+          "--liquid-art": isClearGlass || hasGlassBackdrop
+            ? "none"
+            : track?.albumArt
+              ? cssImageUrl(track.albumArt)
+              : LIQUID_GLASS_FALLBACK_ART,
+          "--liquid-caustics": liquidCaustics,
         } as React.CSSProperties
       }
     >
