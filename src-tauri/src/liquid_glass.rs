@@ -4,13 +4,19 @@
 //!
 //! Normal Liquid Glass samples the window directly behind the overlay. X11
 //! compositors expose that window's off-screen pixmap, so the blurred colour
-//! is the real background rather than a synthetic album-art tint. The image is
-//! downscaled and blurred here; CSS only stretches the finished texture.
+//! is the real background rather than a synthetic album-art tint. When there is
+//! no window behind the overlay, KWin can provide a snapshot of the composited
+//! desktop instead. The image is downscaled and blurred here; CSS only stretches
+//! the finished texture.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use image::{ImageBuffer, ImageFormat, Rgba};
 use std::collections::HashMap;
 use std::io::Cursor;
+#[cfg(target_os = "linux")]
+use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::sync::{Mutex, OnceLock};
 
 const TAU: f32 = std::f32::consts::TAU;
@@ -103,9 +109,200 @@ pub fn liquid_glass_backdrop(window: tauri::Window) -> Result<String, String> {
     }
 }
 
+/// Capture the composited desktop under the overlay through KWin's ScreenShot2
+/// interface. This is a fallback for areas where no redirected window exists
+/// (for example the desktop wallpaper). The webview only calls it while the
+/// overlay is hidden, so the snapshot cannot contain the glass itself.
+#[tauri::command]
+pub fn liquid_glass_desktop(window: tauri::Window) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        capture_desktop(&window)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Err("desktop capture is only available on Linux".into())
+    }
+}
+
+fn encode_backdrop(rgba: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> Result<String, String> {
+    use image::imageops::FilterType;
+
+    let (width, height) = rgba.dimensions();
+    if width < 8 || height < 8 {
+        return Err("captured background is too small".into());
+    }
+
+    // 160 px wide is enough for a blurred backdrop; the CSS pane stretches it.
+    let target_width = width.min(160);
+    let target_height = ((height * target_width) / width).max(1);
+    let small = image::imageops::resize(rgba, target_width, target_height, FilterType::Triangle);
+    let blurred = image::imageops::blur(&small, 2.2);
+    let mut png = Cursor::new(Vec::new());
+    blurred
+        .write_to(&mut png, ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(png.into_inner())
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn capture_desktop(window: &tauri::Window) -> Result<String, String> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt as _, Window};
+
+    // A visible overlay would become part of its own backdrop. The frontend
+    // waits for the fade-out, and this check keeps that invariant native-side.
+    if window.is_visible().unwrap_or(false) {
+        return Err("overlay must be hidden before desktop capture".into());
+    }
+
+    let handle = window
+        .window_handle()
+        .map_err(|error| format!("no X11 window handle: {error}"))?;
+    let overlay = match handle.as_raw() {
+        RawWindowHandle::Xlib(handle) => handle.window as Window,
+        RawWindowHandle::Xcb(handle) => handle.window.get() as Window,
+        _ => return Err("overlay is not an X11 window".into()),
+    };
+
+    let (conn, screen_num) = x11rb::connect(None).map_err(|error| error.to_string())?;
+    let root = conn
+        .setup()
+        .roots
+        .get(screen_num)
+        .ok_or("no X11 screen")?
+        .root;
+    let origin = conn
+        .translate_coordinates(overlay, root, 0, 0)
+        .map_err(|error| error.to_string())?
+        .reply()
+        .map_err(|error| error.to_string())?;
+    let geometry = conn
+        .get_geometry(overlay)
+        .map_err(|error| error.to_string())?
+        .reply()
+        .map_err(|error| error.to_string())?;
+    let (x, y) = (origin.dst_x as i32, origin.dst_y as i32);
+    drop(conn);
+
+    let (rgba, _, _) =
+        kwin_capture_area(x, y, u32::from(geometry.width), u32::from(geometry.height))?;
+    encode_backdrop(&rgba)
+}
+
+/// Capture one rectangle from KWin's ScreenShot2 D-Bus service. KWin sends a
+/// raw QImage through a pipe; format 16 is RGBX8888, while formats 4/5/18 use
+/// the little-endian BGRA order.
+#[cfg(target_os = "linux")]
+fn kwin_capture_area(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<(ImageBuffer<Rgba<u8>, Vec<u8>>, u32, u32), String> {
+    use std::fs::File;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use zbus::blocking::{Connection, Proxy};
+    use zbus::zvariant::{Fd, OwnedValue};
+
+    let mut fds = [0i32; 2];
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(format!(
+            "could not create capture pipe: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let read_fd = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+    let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+
+    let connection = Connection::session().map_err(|error| error.to_string())?;
+    let proxy = Proxy::new(
+        &connection,
+        "org.kde.KWin",
+        "/org/kde/KWin/ScreenShot2",
+        "org.kde.KWin.ScreenShot2",
+    )
+    .map_err(|error| error.to_string())?;
+
+    // Drain the pipe while KWin is still inside CaptureArea. A full-screen
+    // snapshot can exceed the pipe buffer, and waiting for the D-Bus reply
+    // before reading would deadlock both sides.
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut file = File::from(read_fd);
+        let mut data = Vec::new();
+        let result = file.read_to_end(&mut data).map(|_| data);
+        let _ = sender.send(result);
+    });
+
+    let options: HashMap<String, OwnedValue> = HashMap::new();
+    let reply: HashMap<String, OwnedValue> = proxy
+        .call(
+            "CaptureArea",
+            &(x, y, width, height, options, Fd::from(write_fd)),
+        )
+        .map_err(|error| format!("KWin ScreenShot2 unavailable: {error}"))?;
+
+    let field = |name: &str| -> Result<u32, String> {
+        reply
+            .get(name)
+            .ok_or_else(|| format!("KWin capture reply is missing {name}"))?
+            .downcast_ref::<u32>()
+            .map_err(|error| error.to_string())
+    };
+    let format = field("format")?;
+    let captured_width = field("width")?;
+    let captured_height = field("height")?;
+    let stride = field("stride")?;
+    if captured_width == 0 || captured_height == 0 || stride < captured_width.saturating_mul(4) {
+        return Err("KWin capture returned invalid dimensions".into());
+    }
+    if let Some(kind) = reply.get("type") {
+        let kind = kind
+            .downcast_ref::<String>()
+            .map_err(|error| error.to_string())?;
+        if kind != "raw" {
+            return Err(format!("unsupported KWin capture type: {kind}"));
+        }
+    }
+
+    let data = receiver
+        .recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "timed out waiting for KWin capture data".to_string())?
+        .map_err(|error| format!("could not read KWin capture data: {error}"))?;
+    let expected = (stride as usize)
+        .checked_mul(captured_height as usize)
+        .ok_or("KWin capture dimensions overflow")?;
+    if data.len() < expected {
+        return Err("KWin capture returned truncated pixel data".into());
+    }
+
+    let mut rgba = ImageBuffer::<Rgba<u8>, Vec<u8>>::new(captured_width, captured_height);
+    let bgra = matches!(format, 4 | 5 | 18);
+    for row in 0..captured_height {
+        let row_start = row as usize * stride as usize;
+        for column in 0..captured_width {
+            let offset = row_start + column as usize * 4;
+            let pixel = &data[offset..offset + 4];
+            let (red, green, blue) = if bgra {
+                (pixel[2], pixel[1], pixel[0])
+            } else {
+                (pixel[0], pixel[1], pixel[2])
+            };
+            rgba.put_pixel(column, row, Rgba([red, green, blue, 255]));
+        }
+    }
+    Ok((rgba, captured_width, captured_height))
+}
+
 #[cfg(target_os = "linux")]
 fn capture_backdrop(window: &tauri::Window) -> Result<String, String> {
-    use image::imageops::FilterType;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::connection::Connection;
     use x11rb::protocol::composite::ConnectionExt as _;
@@ -257,17 +454,5 @@ fn capture_backdrop(window: &tauri::Window) -> Result<String, String> {
         }
     }
 
-    // 160 px wide is enough for a blurred backdrop; the CSS pane stretches it.
-    let target_width = width.min(160);
-    let target_height = ((height * target_width) / width).max(1);
-    let small = image::imageops::resize(&rgba, target_width, target_height, FilterType::Triangle);
-    let blurred = image::imageops::blur(&small, 2.2);
-    let mut png = Cursor::new(Vec::new());
-    blurred
-        .write_to(&mut png, ImageFormat::Png)
-        .map_err(|error| error.to_string())?;
-    Ok(format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(png.into_inner())
-    ))
+    encode_backdrop(&rgba)
 }

@@ -893,7 +893,17 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build()) // Updater Init
-        .plugin(tauri_plugin_window_state::Builder::default().build()) // Window State Persistence
+        // Restore geometry, but not visibility: a Settings window left open at
+        // shutdown must not reopen on every launch, and the overlay controls its
+        // own visibility from playback state.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        ) // Window State Persistence
         .plugin(tauri_plugin_process::init()) // Relaunch after an update
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_deep_link::init()) // Deep Link / URL Scheme
@@ -1430,7 +1440,8 @@ pub fn run() {
             set_overlay_hidden,
             get_fullscreen_app_active,
             liquid_glass::liquid_glass_texture,
-            liquid_glass::liquid_glass_backdrop
+            liquid_glass::liquid_glass_backdrop,
+            liquid_glass::liquid_glass_desktop
         ])
 
         .run(tauri::generate_context!())

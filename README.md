@@ -33,9 +33,11 @@ window behaviours the upstream build only implemented for Windows and macOS.
 - **Liquid Glass lyric presets** (opt-in). **Liquid Glass** samples the X11
   window directly behind the overlay through XComposite, blurs it in Rust and
   paints it only inside the lyric panes; **Liquid Glass Clear** keeps the same
-  silhouette as transparent glass with bright specular outlines. On native
-  Wayland, where X11 capture is unavailable, Normal mode falls back to the
-  track's album art.
+  silhouette as transparent glass with bright specular outlines. On KDE with
+  XWayland, if no window covers the overlay (for example over the wallpaper),
+  it also caches a KWin ScreenShot2 snapshot taken while the overlay is hidden.
+  Native Wayland still falls back to the track's album art because this build
+  has no XComposite window handle there.
 
 ## Install on Arch Linux
 
@@ -49,7 +51,7 @@ sudo pacman -S --needed gtk3 webkit2gtk-4.1 libsoup3 libayatana-appindicator \
 ### Native package (recommended on Arch)
 
 ```bash
-sudo pacman -U artifacts/ivlyrics-overlay-1.3.3-1-x86_64.pkg.tar.zst
+sudo pacman -U artifacts/ivlyrics-overlay-1.3.4-1-x86_64.pkg.tar.zst
 ivlyrics-overlay
 ```
 
@@ -60,8 +62,8 @@ Plasma provides one; GNOME needs the AppIndicator extension.
 ### AppImage (portable)
 
 ```bash
-chmod +x artifacts/ivlyrics-overlay_1.3.3_amd64.AppImage
-./artifacts/ivlyrics-overlay_1.3.3_amd64.AppImage
+chmod +x artifacts/ivlyrics-overlay_1.3.4_amd64.AppImage
+./artifacts/ivlyrics-overlay_1.3.4_amd64.AppImage
 ```
 
 The AppImage bundles WebKitGTK and GTK, so it is larger but does not need the
@@ -81,7 +83,7 @@ Check the local server at any time:
 
 ```bash
 curl http://127.0.0.1:15000/status
-# {"app":"ivLyrics Overlay","protocol":3,"version":"1.3.3"}
+# {"app":"ivLyrics Overlay","protocol":3,"version":"1.3.4"}
 ```
 
 ## Build from source

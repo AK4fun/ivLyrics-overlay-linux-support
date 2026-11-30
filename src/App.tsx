@@ -497,6 +497,9 @@ function App() {
   });
   const [liquidCaustics, setLiquidCaustics] = useState<string>("none");
   const [liquidBackdrop, setLiquidBackdrop] = useState<string>("none");
+  // A desktop snapshot taken while the overlay is hidden. It is used only when
+  // no X11 window can be captured behind the pane (for example over wallpaper).
+  const [liquidDesktop, setLiquidDesktop] = useState<string>("none");
 
   // Setup wizard state - check if setup has been completed
   const [isSetupComplete, setIsSetupComplete] = useState<boolean>(() => {
@@ -656,13 +659,43 @@ function App() {
             setLiquidBackdrop(image);
           }
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // Do not leave a capture from a previous window/position behind; the
+          // desktop snapshot or the album-art fallback should take over.
+          if (active) setLiquidBackdrop("none");
+        });
     };
     capture();
     timer = window.setInterval(capture, 2000);
     return () => {
       active = false;
       if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [isSettingsWindow, shouldHide, settings.lyricsEffect]);
+
+  // If the overlay sits over the desktop there is no redirected window for the
+  // X11 backdrop command to read. KWin can capture the composited area instead,
+  // but only while the overlay is actually unmapped; wait for the fade-out, then
+  // keep the snapshot as a fallback for the next visible lyric frame.
+  useEffect(() => {
+    if (isSettingsWindow || settings.lyricsEffect !== "liquid-glass") {
+      setLiquidDesktop("none");
+      return;
+    }
+    if (!shouldHide) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      invoke<string>("liquid_glass_desktop")
+        .then((image) => {
+          if (active && typeof image === "string" && image.startsWith("data:image/")) {
+            setLiquidDesktop(image);
+          }
+        })
+        .catch(() => undefined);
+    }, OVERLAY_FADE_MS + 450);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
     };
   }, [isSettingsWindow, shouldHide, settings.lyricsEffect]);
 
@@ -1295,7 +1328,10 @@ function App() {
 
   const isLiquidGlass = settings.lyricsEffect !== "none";
   const isClearGlass = settings.lyricsEffect === "liquid-glass-clear";
-  const hasGlassBackdrop = !isClearGlass && liquidBackdrop !== "none";
+  // Prefer the live redirected-window capture. The desktop snapshot is only
+  // used when that window does not exist, such as over the wallpaper.
+  const glassBackdrop = liquidBackdrop !== "none" ? liquidBackdrop : liquidDesktop;
+  const hasGlassBackdrop = !isClearGlass && glassBackdrop !== "none";
   const glassClasses = isLiquidGlass
     ? ` liquid-glass ${isClearGlass ? "liquid-glass-clear" : "liquid-glass-normal"}${hasGlassBackdrop ? " liquid-glass-has-backdrop" : ""}`
     : "";
@@ -1394,8 +1430,9 @@ function App() {
           "--section-gap": `${settings.sectionGap}px`,
           "--inactive-opacity": settings.inactiveLyricsOpacity / 100,
           // Liquid-glass refraction layers. Normal mode prefers the captured
-          // window behind the overlay; album art is only the fallback.
-          "--liquid-bg": hasGlassBackdrop ? cssImageUrl(liquidBackdrop) : "none",
+          // window behind the overlay, then the desktop snapshot; album art is
+          // only the final fallback.
+          "--liquid-bg": hasGlassBackdrop ? cssImageUrl(glassBackdrop) : "none",
           "--liquid-art": isClearGlass || hasGlassBackdrop
             ? "none"
             : track?.albumArt
