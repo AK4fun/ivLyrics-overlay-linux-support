@@ -33,7 +33,7 @@ window behaviours the upstream build only implemented for Windows and macOS.
 - **Liquid Glass lyric presets** (opt-in). **Liquid Glass** samples the X11
   window directly behind the overlay through XComposite, blurs it in Rust and
   paints it only inside the lyric panes; **Liquid Glass Clear** keeps the same
-  silhouette as transparent glass with bright specular outlines. On KDE with
+  silhouette as transparent glass with faint, barely-there specular edges. On KDE with
   XWayland, if no window covers the overlay (for example over the wallpaper),
   it also caches a KWin ScreenShot2 snapshot taken while the overlay is hidden.
   Native Wayland still falls back to the track's album art because this build

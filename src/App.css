@@ -1333,23 +1333,23 @@ body {
     0 5px 12px rgba(0, 4, 12, 0.24);
 }
 
-/* Clear mode is the same silhouette without the blurred fill: a clean pane
-   with bright specular outlines, letting the desktop show through unchanged. */
+/* Clear mode is the same silhouette without the blurred fill: an almost
+   invisible pane with faint specular edges, letting the desktop show through. */
 .overlay-container.liquid-glass-clear .lyric-line {
   background:
     linear-gradient(132deg,
-      rgba(255, 255, 255, 0.16) 0%,
-      rgba(255, 255, 255, 0.025) 30%,
-      transparent 56%,
-      rgba(255, 255, 255, 0.10) 100%),
-    rgba(6, 18, 34, 0.025);
-  border: 1.5px solid rgba(255, 255, 255, 0.66);
+      rgba(255, 255, 255, 0.045) 0%,
+      rgba(255, 255, 255, 0.008) 32%,
+      transparent 58%,
+      rgba(255, 255, 255, 0.025) 100%),
+    rgba(6, 18, 34, 0.008);
+  border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.88),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.30),
-    inset 0 0 0 1px rgba(164, 230, 255, 0.20),
-    inset 0 0 30px rgba(255, 255, 255, 0.05),
-    0 14px 30px -14px rgba(0, 6, 16, 0.55);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 0 0 1px rgba(164, 230, 255, 0.035),
+    inset 0 0 30px rgba(255, 255, 255, 0.012),
+    0 12px 26px -16px rgba(0, 6, 16, 0.22);
 }
 
 .overlay-container.liquid-glass-clear .lyric-line::before {
@@ -1357,17 +1357,35 @@ body {
 }
 
 .overlay-container.liquid-glass-clear .lyric-line::after {
-  opacity: 0.32;
+  opacity: 0.07;
 }
 
 .overlay-container.liquid-glass-clear .lyric-line.active {
-  border-color: rgba(255, 255, 255, 0.86);
+  border-color: rgba(255, 255, 255, 0.20);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 0 0 1px rgba(184, 240, 255, 0.30),
-    inset 0 0 34px rgba(255, 255, 255, 0.07),
-    0 20px 36px -14px rgba(0, 6, 16, 0.68);
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 0 0 1px rgba(184, 240, 255, 0.05),
+    inset 0 0 34px rgba(255, 255, 255, 0.018),
+    0 16px 30px -16px rgba(0, 6, 16, 0.26);
+}
+
+.overlay-container.liquid-glass-clear .lyric-line.active::after {
+  opacity: 0.10;
+}
+
+/* Context rows must not pick up the stronger shared inactive shadow. */
+.overlay-container.liquid-glass.liquid-glass-clear .lyric-line.inactive {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.03),
+    0 8px 18px -16px rgba(0, 6, 16, 0.16);
+}
+
+/* The shared glass hover rule is intentionally strong for normal mode;
+   clear mode keeps its interior almost imperceptible even under the cursor. */
+.overlay-container.liquid-glass.liquid-glass-clear .lyric-line:hover::after {
+  opacity: 0.12;
 }
 
 .overlay-container.liquid-glass .lyric-line.inactive {
